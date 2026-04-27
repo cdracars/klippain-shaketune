@@ -20,6 +20,9 @@ from ..shaketune_process import ShakeTuneProcess
 
 
 def compare_belts_responses(gcmd, klipper_config, st_process: ShakeTuneProcess) -> None:
+    def _parse_chip_list(chips_value: str):
+        return [chip.strip() for chip in chips_value.split(',') if chip.strip()]
+
     date = datetime.now().strftime('%Y%m%d_%H%M%S')
 
     printer = klipper_config.get_printer()
@@ -40,11 +43,16 @@ def compare_belts_responses(gcmd, klipper_config, st_process: ShakeTuneProcess) 
     z_height = gcmd.get_float('Z_HEIGHT', default=None, minval=1)
     max_scale = gcmd.get_int('MAX_SCALE', default=None, minval=1)
     accel_chip = gcmd.get('ACCEL_CHIP', default=None)
+    accel_chips = gcmd.get('ACCEL_CHIPS', default=None)
 
     if accel_per_hz == '':
         accel_per_hz = None
     if accel_chip == '':
         accel_chip = None
+    if accel_chips == '':
+        accel_chips = None
+    if accel_chip is not None and accel_chips is not None:
+        raise gcmd.error('ACCEL_CHIP and ACCEL_CHIPS cannot be used together!')
 
     if accel_per_hz is None:
         accel_per_hz = default_accel_per_hz
@@ -56,25 +64,30 @@ def compare_belts_responses(gcmd, klipper_config, st_process: ShakeTuneProcess) 
     motors_config_parser = MotorsConfigParser(klipper_config, motors=None)
     if motors_config_parser.kinematics in {'corexy', 'limited_corexy'}:
         filtered_config = [a for a in AXIS_CONFIG if a['axis'] in ('a', 'b')]
-        if accel_chip is None:
-            accel_chip = Accelerometer.find_axis_accelerometer(printer, 'xy')
+        default_accel_chips = Accelerometer.find_axis_accelerometers(printer, 'xy')
     elif motors_config_parser.kinematics in {'corexz', 'limited_corexz'}:
         filtered_config = [a for a in AXIS_CONFIG if a['axis'] in ('corexz_x', 'corexz_z')]
         # For CoreXZ kinematics, we can use the X axis accelerometer as most of the time they are moving bed printers
-        if accel_chip is None:
-            accel_chip = Accelerometer.find_axis_accelerometer(printer, 'x')
+        default_accel_chips = Accelerometer.find_axis_accelerometers(printer, 'x')
     else:
         raise gcmd.error(f'CoreXY and CoreXZ kinematics required, {motors_config_parser.kinematics} found')
     ConsoleOutput.print(f'{motors_config_parser.kinematics.upper()} kinematics mode')
 
-    if accel_chip is None:
-        raise gcmd.error(
-            'No suitable accelerometer found for measurement! Multi-accelerometer configurations are not supported for this macro.'
-        )
-    k_accelerometer = printer.lookup_object(accel_chip, None)
-    if k_accelerometer is None:
-        raise gcmd.error('User provided ACCEL_CHIP parameter is not valid!')
-    accelerometer = Accelerometer(k_accelerometer, printer.get_reactor())
+    if accel_chips is not None:
+        selected_accel_chips = _parse_chip_list(accel_chips)
+    elif accel_chip is not None:
+        selected_accel_chips = [accel_chip]
+    else:
+        selected_accel_chips = default_accel_chips
+    if not selected_accel_chips:
+        raise gcmd.error('No suitable accelerometer found for measurement!')
+    accelerometers = []
+    for chip_name in selected_accel_chips:
+        k_accelerometer = printer.lookup_object(chip_name, None)
+        if k_accelerometer is None:
+            raise gcmd.error(f'Accelerometer chip "{chip_name}" not found!')
+        accelerometers.append((chip_name, Accelerometer(k_accelerometer, printer.get_reactor())))
+    ConsoleOutput.print(f'Accelerometer chip(s) used for the test: {", ".join(selected_accel_chips)}')
 
     # Move to the starting point
     if len(test_points) > 1:
@@ -119,12 +132,16 @@ def compare_belts_responses(gcmd, klipper_config, st_process: ShakeTuneProcess) 
 
     # Run the test for each axis
     for config in filtered_config:
+        label = str(config['label'])
         toolhead.manual_move(point, feedrate_travel)
         toolhead.dwell(0.5)
         toolhead.wait_moves()
 
-        ConsoleOutput.print(f'Measuring {config["label"]}...')
-        accelerometer.start_recording(measurements_manager, name=config['label'], append_time=True)
+        ConsoleOutput.print(f'Measuring {label}...')
+        use_chip_suffix = len(accelerometers) > 1
+        for chip_name, accelerometer in accelerometers:
+            measurement_name = label if not use_chip_suffix else f'{label}_{chip_name}'
+            accelerometer.start_recording(measurements_manager, name=measurement_name, append_time=True)
         test_params = vibrate_axis(
             toolhead,
             gcode,
@@ -136,7 +153,8 @@ def compare_belts_responses(gcmd, klipper_config, st_process: ShakeTuneProcess) 
             res_tester,
             klipper_config,
         )
-        accelerometer.stop_recording()
+        for _, accelerometer in accelerometers:
+            accelerometer.stop_recording()
         toolhead.dwell(5)  # Wait 5 seconds to let the printer settle down (needed for low power hosts computers)
         toolhead.wait_moves()
 

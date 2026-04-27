@@ -2,3 +2,9 @@ CONFIG simple.cfg
 DICTIONARY atmega2560.dict
 
 G4 P1000
+
+CONFIG simple.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+
+AXES_SHAPER_CALIBRATION ACCEL_CHIPS=adxl345,fakechip

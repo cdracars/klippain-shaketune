@@ -20,6 +20,7 @@ Call the `CREATE_VIBRATIONS_PROFILE` macro with the speed range you want to meas
 |ACCEL|3000|accel in mm/s^2 used for all moves. Try to keep it relatively low to avoid dynamic effects that alter the measurements, but high enough to achieve a constant speed for >~70% of the segments. 3000 is a reasonable default for most printers, unless you want to record at very high speed, in which case you will want to increase SIZE and decrease ACCEL a bit.|
 |TRAVEL_SPEED|120|speed in mm/s used for all the travels moves|
 |ACCEL_CHIP|None|accelerometer chip name from your Klipper config that you want to force for the test|
+|ACCEL_CHIPS|None|comma-separated accelerometer chip names to combine for the test. If provided, Shake&Tune will record all listed accelerometers simultaneously and merge matching angle/speed measurements for the analysis|
 
 The `CREATE_VIBRATIONS_PROFILE` macro results are constituted of a set of 6 plots. At the top of the figure you can also see all the detected motor, current and TMC driver parameters. These notes are just for reference in case you want to tinker with them and don't forget what you changed between each run of the macro.
 

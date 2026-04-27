@@ -19,6 +19,9 @@ from ..shaketune_process import ShakeTuneProcess
 
 
 def axes_shaper_calibration(gcmd, klipper_config, st_process: ShakeTuneProcess) -> None:
+    def _parse_chip_list(chips_value: str):
+        return [chip.strip() for chip in chips_value.split(',') if chip.strip()]
+
     date = datetime.now().strftime('%Y%m%d_%H%M%S')
 
     printer = klipper_config.get_printer()
@@ -45,11 +48,16 @@ def axes_shaper_calibration(gcmd, klipper_config, st_process: ShakeTuneProcess) 
     z_height = gcmd.get_float('Z_HEIGHT', default=None, minval=1)
     max_scale = gcmd.get_int('MAX_SCALE', default=None, minval=1)
     accel_chip = gcmd.get('ACCEL_CHIP', default=None)
+    accel_chips = gcmd.get('ACCEL_CHIPS', default=None)
 
     if accel_per_hz == '':
         accel_per_hz = None
     if accel_chip == '':
         accel_chip = None
+    if accel_chips == '':
+        accel_chips = None
+    if accel_chip is not None and accel_chips is not None:
+        raise gcmd.error('ACCEL_CHIP and ACCEL_CHIPS cannot be used together!')
 
     if accel_per_hz is None:
         accel_per_hz = default_accel_per_hz
@@ -102,7 +110,9 @@ def axes_shaper_calibration(gcmd, klipper_config, st_process: ShakeTuneProcess) 
         a for a in AXIS_CONFIG if a['axis'] == axis_input or (axis_input == 'all' and a['axis'] in ('x', 'y'))
     ]
     for config in filtered_config:
-        filename = creator.get_folder() / f'{creator.get_type().replace(" ", "")}_{date}_{config["label"]}'
+        label = str(config['label'])
+        axis_name = str(config['axis'])
+        filename = creator.get_folder() / f'{creator.get_type().replace(" ", "")}_{date}_{label}'
         measurements_manager = MeasurementsManager(
             st_process.get_st_config().chunk_size, printer.get_reactor(), filename
         )
@@ -112,19 +122,28 @@ def axes_shaper_calibration(gcmd, klipper_config, st_process: ShakeTuneProcess) 
         toolhead.wait_moves()
 
         # First we need to find the accelerometer chip suited for the axis (if not provided by the user)
-        current_accel_chip = accel_chip  # Use manually specified chip if provided
-        if current_accel_chip is None:
-            current_accel_chip = Accelerometer.find_axis_accelerometer(printer, config['axis'])
-        if current_accel_chip is None:
+        if accel_chips is not None:
+            current_accel_chips = _parse_chip_list(accel_chips)
+        elif accel_chip is not None:
+            current_accel_chips = [accel_chip]
+        else:
+            current_accel_chips = Accelerometer.find_axis_accelerometers(printer, axis_name)
+        if not current_accel_chips:
             raise gcmd.error('No suitable accelerometer found for measurement!')
-        k_accelerometer = printer.lookup_object(current_accel_chip, None)
-        if k_accelerometer is None:
-            raise gcmd.error(f'Accelerometer chip "{current_accel_chip}" not found!')
-        accelerometer = Accelerometer(k_accelerometer, printer.get_reactor())
+        accelerometers = []
+        for chip_name in current_accel_chips:
+            k_accelerometer = printer.lookup_object(chip_name, None)
+            if k_accelerometer is None:
+                raise gcmd.error(f'Accelerometer chip "{chip_name}" not found!')
+            accelerometers.append((chip_name, Accelerometer(k_accelerometer, printer.get_reactor())))
+        ConsoleOutput.print(f'Accelerometer chip(s) used for this axis: {", ".join(current_accel_chips)}')
 
         # Then do the actual measurements
-        ConsoleOutput.print(f'Measuring {config["label"]}...')
-        accelerometer.start_recording(measurements_manager, name=config['label'], append_time=True)
+        ConsoleOutput.print(f'Measuring {label}...')
+        use_chip_suffix = len(accelerometers) > 1
+        for chip_name, accelerometer in accelerometers:
+            measurement_name = label if not use_chip_suffix else f'{label}_{chip_name}'
+            accelerometer.start_recording(measurements_manager, name=measurement_name, append_time=True)
         test_params = vibrate_axis(
             toolhead,
             gcode,
@@ -136,12 +155,13 @@ def axes_shaper_calibration(gcmd, klipper_config, st_process: ShakeTuneProcess) 
             res_tester,
             klipper_config,
         )
-        accelerometer.stop_recording()
+        for _, accelerometer in accelerometers:
+            accelerometer.stop_recording()
         toolhead.dwell(0.5)
         toolhead.wait_moves()
 
         # And finally generate the graph for each measured axis
-        ConsoleOutput.print(f'{config["axis"].upper()} axis frequency profile generation...')
+        ConsoleOutput.print(f'{axis_name.upper()} axis frequency profile generation...')
         ConsoleOutput.print('This may take some time (1-3min)')
         creator.configure(scv, max_sm, test_params, max_scale)
         creator.define_output_target(filename)

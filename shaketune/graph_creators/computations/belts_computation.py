@@ -51,26 +51,26 @@ class BeltsComputation:
 
     def compute(self) -> BeltsResult:
         """Perform belts comparison computation"""
-        if len(self.measurements) != 2:
+        grouped_measurements = self._aggregate_measurements()
+        if len(grouped_measurements) != 2:
             raise ValueError(
-                f'This tool needs 2 measurements to work with (one for each belt)! Currently, it has {len(self.measurements)} '
-                f'measurements named {[meas.get("name", "unknown") for meas in self.measurements]}'
+                'This tool needs 2 measurement groups to work with (one for each belt)! '
+                f'Currently, it has {len(grouped_measurements)} groups named {list(grouped_measurements.keys())}'
             )
 
-        datas = [np.array(m['samples']) for m in self.measurements if m['samples'] is not None]
+        grouped_items = list(grouped_measurements.items())
 
         # Get belt names for labels
         belt_info = {'A': ' (axis 1,-1)', 'B': ' (axis 1, 1)'}
-        signal1_belt = self.measurements[0]['name'].split('_')[1]
-        signal2_belt = self.measurements[1]['name'].split('_')[1]
+        signal1_belt = grouped_items[0][0].split('_')[1]
+        signal2_belt = grouped_items[1][0].split('_')[1]
         signal1_belt += belt_info.get(signal1_belt, '')
         signal2_belt += belt_info.get(signal2_belt, '')
 
         # Compute calibration data
         common_freqs = np.linspace(0, self.max_freq, 500)
-        signal1 = self._compute_signal_data(datas[0], common_freqs, self.max_freq)
-        signal2 = self._compute_signal_data(datas[1], common_freqs, self.max_freq)
-        del datas
+        signal1 = self._compute_signal_data(grouped_items[0][1], common_freqs, self.max_freq)
+        signal2 = self._compute_signal_data(grouped_items[1][1], common_freqs, self.max_freq)
 
         # Pair peaks
         pairing_result = self._pair_peaks(
@@ -128,11 +128,29 @@ class BeltsComputation:
             mhi=mhi,
         )
 
-    def _compute_signal_data(self, data: np.ndarray, common_freqs: np.ndarray, max_freq: float) -> SignalData:
-        """Compute signal data from raw measurements"""
-        shaper_calibrate, _ = get_shaper_calibrate_module()
-        calibration_data = process_accelerometer_data_compat(shaper_calibrate, data)
+    def _measurement_group_name(self, measurement_name: str) -> str:
+        parts = measurement_name.split('_')
+        if len(parts) < 2:
+            raise ValueError(f'Unexpected measurement name format: {measurement_name}')
+        return '_'.join(parts[:2])
 
+    def _aggregate_measurements(self):
+        shaper_calibrate, _ = get_shaper_calibrate_module()
+        grouped_measurements = {}
+        for measurement in self.measurements:
+            if measurement['samples'] is None:
+                continue
+            group_name = self._measurement_group_name(measurement['name'])
+            data = np.array(measurement['samples'])
+            calibration_data = process_accelerometer_data_compat(shaper_calibrate, data, name=measurement['name'])
+            if group_name not in grouped_measurements:
+                grouped_measurements[group_name] = calibration_data
+            else:
+                grouped_measurements[group_name].add_data(calibration_data)
+        return grouped_measurements
+
+    def _compute_signal_data(self, calibration_data, common_freqs: np.ndarray, max_freq: float) -> SignalData:
+        """Compute signal data from aggregated calibration data"""
         freqs = calibration_data.freq_bins[calibration_data.freq_bins <= max_freq]
         psd = calibration_data.get_psd('all')[calibration_data.freq_bins <= max_freq]
 

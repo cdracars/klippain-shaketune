@@ -62,15 +62,7 @@ class VibrationsComputation:
         target_freqs_initialized = False
         target_freqs = None
 
-        shaper_calibrate, _ = get_shaper_calibrate_module()
-
-        for measurement in self.measurements:
-            data = np.array(measurement['samples'])
-            if data is None:
-                continue  # Measurement data is not in the expected format or is empty, skip it
-
-            angle, speed = self._extract_angle_and_speed(measurement['name'])
-            freq_response = process_accelerometer_data_compat(shaper_calibrate, data)
+        for (angle, speed), freq_response in self._aggregate_measurements().items():
             first_freqs = freq_response.freq_bins
             psd_sum = freq_response.psd_sum
 
@@ -216,6 +208,22 @@ class VibrationsComputation:
             motor_zeta=motor_zeta,
             motor_res_idx=motor_res_idx,
         )
+
+    def _aggregate_measurements(self):
+        shaper_calibrate, _ = get_shaper_calibrate_module()
+        grouped_measurements = {}
+        for measurement in self.measurements:
+            if measurement['samples'] is None:
+                continue
+            angle, speed = self._extract_angle_and_speed(measurement['name'])
+            data = np.array(measurement['samples'])
+            calibration_data = process_accelerometer_data_compat(shaper_calibrate, data, name=measurement['name'])
+            key = (angle, speed)
+            if key not in grouped_measurements:
+                grouped_measurements[key] = calibration_data
+            else:
+                grouped_measurements[key].add_data(calibration_data)
+        return grouped_measurements
 
     def _compute_motor_profiles(
         self,

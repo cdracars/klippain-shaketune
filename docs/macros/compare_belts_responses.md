@@ -23,6 +23,7 @@ Then, call the `COMPARE_BELTS_RESPONSES` macro and look for the graphs in the re
 |Z_HEIGHT|None|Z height wanted for the test. This value can be used if needed to override the Z value of the probe_point set in your `[resonance_tester]` config section|
 |MAX_SCALE|None|maximum energy value to scale the belts graph. Useful for comparing multiple consecutive tests by forcing the same energy scale|
 |ACCEL_CHIP|None|accelerometer chip you want to use for the test. If not provided, the macro will automatically find the best accelerometer chip based on your `[resonance_tester]` config section|
+|ACCEL_CHIPS|None|comma-separated accelerometer chip names to combine for the test. If provided, Shake&Tune will record all listed accelerometers simultaneously and combine them belt-by-belt for the analysis|
 
   > **Note**
   >

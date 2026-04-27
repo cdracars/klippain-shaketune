@@ -49,10 +49,13 @@ class ShaperComputation:
         """Perform input shaper computation"""
         if len(self.measurements) == 0:
             raise ValueError('No valid data found in the provided measurements!')
-        if len(self.measurements) > 1:
-            ConsoleOutput.print('Warning: incorrect number of measurements detected. Only the first one will be used!')
 
         datas = [np.array(m['samples']) for m in self.measurements if m['samples'] is not None]
+        if len(datas) > 1:
+            ConsoleOutput.print(
+                f'Info: combining {len(datas)} accelerometer measurements for shaper analysis; '
+                'the spectrogram will use the first one only.'
+            )
 
         # Compute shapers, PSD outputs and spectrogram
         (
@@ -63,7 +66,7 @@ class ShaperComputation:
             fr,
             zeta,
             compat,
-        ) = self._calibrate_shaper(datas[0], self.max_smoothing, self.scv, self.max_freq)
+        ) = self._calibrate_shaper(datas, self.max_smoothing, self.scv, self.max_freq)
         pdata, bins, t = compute_spectrogram(datas[0])
         del datas
 
@@ -76,10 +79,10 @@ class ShaperComputation:
         calibration_data.freqs = freqs[freqs <= self.max_freq]
 
         # Peak detection algorithm
-        peaks_threshold = [
+        peaks_threshold = (
             PEAKS_DETECTION_THRESHOLD * calibration_data.psd_sum.max(),
             PEAKS_EFFECT_THRESHOLD * calibration_data.psd_sum.max(),
-        ]
+        )
         num_peaks, peaks, peaks_freqs = detect_peaks(
             calibration_data.psd_sum, calibration_data.freqs, peaks_threshold[0]
         )
@@ -195,10 +198,22 @@ class ShaperComputation:
             max_smoothing_computed=max_smoothing_computed,
         )
 
-    def _calibrate_shaper(self, datas: np.ndarray, max_smoothing: Optional[float], scv: float, max_freq: float):
+    def _aggregate_calibration_data(self, datas: List[np.ndarray]):
+        shaper_calibrate, _ = get_shaper_calibrate_module()
+        calibration_data = None
+        for index, data in enumerate(datas):
+            name = self.measurements[index]['name'] if index < len(self.measurements) else None
+            new_data = process_accelerometer_data_compat(shaper_calibrate, data, name=name)
+            if calibration_data is None:
+                calibration_data = new_data
+            else:
+                calibration_data.add_data(new_data)
+        return calibration_data
+
+    def _calibrate_shaper(self, datas: List[np.ndarray], max_smoothing: Optional[float], scv: float, max_freq: float):
         """Find the best shaper parameters using Klipper's official algorithm"""
         shaper_calibrate, shaper_defs = get_shaper_calibrate_module()
-        calib_data = process_accelerometer_data_compat(shaper_calibrate, datas)
+        calib_data = self._aggregate_calibration_data(datas)
         calib_data.normalize_to_frequencies()
 
         # We compute the damping ratio using the Klipper's default value if it fails

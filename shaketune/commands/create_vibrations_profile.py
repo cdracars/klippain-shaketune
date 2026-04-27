@@ -21,6 +21,9 @@ MIN_SPEED = 2  # mm/s
 
 
 def create_vibrations_profile(gcmd, config, st_process: ShakeTuneProcess) -> None:
+    def _parse_chip_list(chips_value: str):
+        return [chip.strip() for chip in chips_value.split(',') if chip.strip()]
+
     date = datetime.now().strftime('%Y%m%d_%H%M%S')
 
     size = gcmd.get_float('SIZE', default=100.0, minval=50.0)
@@ -30,9 +33,14 @@ def create_vibrations_profile(gcmd, config, st_process: ShakeTuneProcess) -> Non
     accel = gcmd.get_int('ACCEL', default=3000, minval=100)
     feedrate_travel = gcmd.get_float('TRAVEL_SPEED', default=120.0, minval=20.0)
     accel_chip = gcmd.get('ACCEL_CHIP', default=None)
+    accel_chips = gcmd.get('ACCEL_CHIPS', default=None)
 
     if accel_chip == '':
         accel_chip = None
+    if accel_chips == '':
+        accel_chips = None
+    if accel_chip is not None and accel_chips is not None:
+        raise gcmd.error('ACCEL_CHIP and ACCEL_CHIPS cannot be used together!')
 
     if (size / (max_speed / 60)) < 0.25:
         raise gcmd.error(
@@ -97,14 +105,21 @@ def create_vibrations_profile(gcmd, config, st_process: ShakeTuneProcess) -> Non
         # and then find the best accelerometer chip for the current angle if not manually specified
         angle_to_axis = {0: 'x', 90: 'y'}
         accel_axis = angle_to_axis.get(curr_angle, 'xy')
-        current_accel_chip = accel_chip  # to retain the manually specified chip
-        if current_accel_chip is None:
-            current_accel_chip = Accelerometer.find_axis_accelerometer(printer, accel_axis)
-        k_accelerometer = printer.lookup_object(current_accel_chip, None)
-        if k_accelerometer is None:
-            raise gcmd.error(f'Accelerometer [{current_accel_chip}] not found!')
-        ConsoleOutput.print(f'Accelerometer chip used for this angle: [{current_accel_chip}]')
-        accelerometer = Accelerometer(k_accelerometer, printer.get_reactor())
+        if accel_chips is not None:
+            current_accel_chips = _parse_chip_list(accel_chips)
+        elif accel_chip is not None:
+            current_accel_chips = [accel_chip]
+        else:
+            current_accel_chips = Accelerometer.find_axis_accelerometers(printer, accel_axis)
+        if not current_accel_chips:
+            raise gcmd.error('No suitable accelerometer found for measurement!')
+        accelerometers = []
+        for chip_name in current_accel_chips:
+            k_accelerometer = printer.lookup_object(chip_name, None)
+            if k_accelerometer is None:
+                raise gcmd.error(f'Accelerometer [{chip_name}] not found!')
+            accelerometers.append((chip_name, Accelerometer(k_accelerometer, printer.get_reactor())))
+        ConsoleOutput.print(f'Accelerometer chip(s) used for this angle: {", ".join(current_accel_chips)}')
 
         # Sweep the speed range to record the vibrations at different speeds
         for curr_speed_sample in range(nb_speed_samples):
@@ -135,11 +150,15 @@ def create_vibrations_profile(gcmd, config, st_process: ShakeTuneProcess) -> Non
 
             # Back and forth movements to record the vibrations at constant speed in both direction
             name = f'vib_an{curr_angle:.2f}sp{curr_speed:.2f}'.replace('.', '_')
-            accelerometer.start_recording(measurements_manager, name=name, append_time=True)
+            use_chip_suffix = len(accelerometers) > 1
+            for chip_name, accelerometer in accelerometers:
+                measurement_name = name if not use_chip_suffix else f'{name}_{chip_name}'
+                accelerometer.start_recording(measurements_manager, name=measurement_name, append_time=True)
             for _ in range(movements):
                 toolhead.move([mid_x + dX, mid_y + dY, z_height, E], curr_speed)
                 toolhead.move([mid_x - dX, mid_y - dY, z_height, E], curr_speed)
-            accelerometer.stop_recording()
+            for _, accelerometer in accelerometers:
+                accelerometer.stop_recording()
 
             toolhead.dwell(0.3)
             toolhead.wait_moves()

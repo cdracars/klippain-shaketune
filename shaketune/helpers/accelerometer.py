@@ -274,14 +274,42 @@ class Accelerometer:
         self._sample_error = None
 
     @staticmethod
-    def find_axis_accelerometer(printer, axis: str = 'xy'):
+    def _get_resonance_tester_accel_chips(printer):
+        configfile = printer.lookup_object('configfile', None)
+        if configfile is None:
+            return []
+        raw_config = getattr(configfile, 'status_raw_config', None)
+        if raw_config is None:
+            return []
+        res_tester_config = raw_config.get('resonance_tester', {})
+        accel_chips = res_tester_config.get('accel_chips')
+        if not accel_chips:
+            return []
+        return [chip.strip() for chip in accel_chips.split(',') if chip.strip()]
+
+    @staticmethod
+    def find_axis_accelerometers(printer, axis: str = 'xy'):
+        config_accel_chips = Accelerometer._get_resonance_tester_accel_chips(printer)
+        if config_accel_chips and axis in {'xy', 'x', 'y'}:
+            return config_accel_chips
         accel_chip_names = printer.lookup_object('resonance_tester').accel_chip_names
+        matched_chips = []
+        seen = set()
         for chip_axis, chip_name in accel_chip_names:
-            if axis in {'x', 'y'} and chip_axis == 'xy':
-                return chip_name
+            is_match = False
+            if axis in {'x', 'y'} and chip_axis in {'xy', axis}:
+                is_match = True
             elif chip_axis == axis:
-                return chip_name
-        return None
+                is_match = True
+            if is_match and chip_name not in seen:
+                matched_chips.append(chip_name)
+                seen.add(chip_name)
+        return matched_chips
+
+    @staticmethod
+    def find_axis_accelerometer(printer, axis: str = 'xy'):
+        accel_chip_names = Accelerometer.find_axis_accelerometers(printer, axis)
+        return accel_chip_names[0] if accel_chip_names else None
 
     def start_recording(self, measurements_manager: MeasurementsManager, name: str = None, append_time: bool = True):
         if self._bg_client is None:

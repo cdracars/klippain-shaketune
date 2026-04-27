@@ -54,6 +54,14 @@ jobs:
       - name: Install shaketune
         run: |
           ln -s $PWD/shaketune/shaketune $PWD/klipper/klippy/extras/shaketune
+      - name: ShakeTune unit tests
+        run: |
+          pushd shaketune
+          ../klippy-env/bin/python -m unittest \
+            tests.test_accelerometer \
+            tests.test_shaper_computation \
+            tests.test_signal_aggregation
+          popd
       - name: Klipper import test
         run: |
           ./klippy-env/bin/python klipper/klippy/klippy.py --import-test
